@@ -154,13 +154,52 @@ nav{background:var(--text);color:white;padding:0 32px;display:flex;align-items:c
 .step{display:flex;gap:14px;margin-bottom:14px;align-items:flex-start;}
 .step-num{min-width:26px;height:26px;background:var(--accent);color:white;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;flex-shrink:0;}
 .step-text{font-size:13px;line-height:1.6;padding-top:3px;}
+
+/* ── AUTH GATE ─────────────────────────────────────────── */
+#auth-overlay{position:fixed;inset:0;background:var(--bg);display:flex;align-items:center;justify-content:center;z-index:9999;padding:16px;}
+.auth-card{background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:34px 32px;width:100%;max-width:360px;box-shadow:0 8px 28px rgba(0,0,0,.12);}
+.auth-logo{font-size:13px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;margin-bottom:4px;}
+.auth-logo span{color:var(--accent);}
+.auth-title{font-size:19px;font-weight:600;margin-bottom:4px;}
+.auth-sub{font-size:12px;color:var(--muted);margin-bottom:22px;}
+#auth-form label{display:block;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:14px 0 5px;}
+#auth-form input{width:100%;padding:9px 11px;border:1px solid var(--border);border-radius:4px;font-size:14px;font-family:inherit;background:white;}
+#auth-form input:focus{outline:none;border-color:var(--accent2);}
+#auth-form button{width:100%;margin-top:20px;padding:11px;background:var(--accent);color:white;border:none;border-radius:4px;font-size:13px;font-weight:600;letter-spacing:.04em;cursor:pointer;}
+#auth-form button:hover{opacity:.92;}
+.auth-error{font-size:12px;color:#b02a1f;margin-top:10px;min-height:16px;}
+.nav-session{display:flex;align-items:center;gap:12px;}
+#auth-role-label{font-size:11px;color:#bbb;text-transform:uppercase;letter-spacing:.06em;}
+#logout-btn{font-size:11px;color:#f0ede8;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.25);border-radius:3px;padding:4px 10px;cursor:pointer;letter-spacing:.04em;}
+#logout-btn:hover{background:rgba(255,255,255,.22);}
 </style>
 </head>
 <body>
 
+<div id="auth-overlay">
+  <div class="auth-card">
+    <div class="auth-logo"><span>Surface</span> Paints</div>
+    <div class="auth-title">Sign in required</div>
+    <div class="auth-sub">PI &amp; Quotation Generator — restricted access</div>
+    <form id="auth-form" onsubmit="return handleLogin(event)">
+      <label for="auth-user">Username</label>
+      <input type="text" id="auth-user" autocomplete="username" required>
+      <label for="auth-pass">Password</label>
+      <input type="password" id="auth-pass" autocomplete="current-password" required>
+      <div id="auth-error" class="auth-error"></div>
+      <button type="submit">Sign In</button>
+    </form>
+  </div>
+</div>
+
+<div id="app-root" style="display:none">
 <nav>
   <div class="nav-logo"><span>Surface</span> Paints · Document Generator</div>
-  <div class="nav-right">PI + Quotation · Google Sheets · A4 Print Ready</div>
+  <div class="nav-session">
+    <span id="auth-role-label"></span>
+    <button id="logout-btn" onclick="logout()">Logout</button>
+    <div class="nav-right">PI + Quotation · Google Sheets · A4 Print Ready</div>
+  </div>
 </nav>
 
 <div class="tabs">
@@ -574,9 +613,74 @@ function doGet(e) {
   </div>
 </div>
 </div>
+</div><!-- /#app-root -->
 
 <script>
 // ── Constants ───────────────────────────────────────────────
+// ▼▼▼ LOGIN GATE: credentials are SHA-256 hashes, not plaintext ▼▼▼
+// To change a password: open this page in Chrome, run in the console
+//   crypto.subtle.digest('SHA-256', new TextEncoder().encode('yourNewPassword'))
+//     .then(b=>console.log([...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')))
+// then paste the printed hash below.
+const AUTH_USERS = {
+  admin: { hash: '93cbca920e667285ff2e36b07917ace806f1a76a8592529acd7dcc70312915c4', role: 'admin' },
+  crm:   { hash: 'bf5f8f729c16966b67086c4636bf26b23080b822f30e855e5649f72f866e517a', role: 'crm' }
+};
+// ▲▲▲ END LOGIN GATE CONFIG ▲▲▲
+
+async function sha256Hex(text) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function handleLogin(ev) {
+  ev.preventDefault();
+  const u = document.getElementById('auth-user').value.trim().toLowerCase();
+  const p = document.getElementById('auth-pass').value;
+  const errEl = document.getElementById('auth-error');
+  const rec = AUTH_USERS[u];
+  if (rec) {
+    const hash = await sha256Hex(p);
+    if (hash === rec.hash) {
+      sessionStorage.setItem('sp_auth_user', u);
+      sessionStorage.setItem('sp_auth_role', rec.role);
+      errEl.textContent = '';
+      enterApp(rec.role, u);
+      return false;
+    }
+  }
+  errEl.textContent = 'Incorrect username or password.';
+  return false;
+}
+
+function enterApp(role, username) {
+  document.getElementById('auth-overlay').style.display = 'none';
+  document.getElementById('app-root').style.display = 'block';
+  document.getElementById('auth-role-label').textContent = username + ' (' + role + ')';
+  const settingsTabBtn = document.querySelectorAll('.tab')[4]; // Setup tab is 5th
+  if (role !== 'admin') {
+    if (settingsTabBtn) settingsTabBtn.style.display = 'none';
+    if (document.getElementById('settings-tab')) document.getElementById('settings-tab').style.display = 'none';
+  } else {
+    if (settingsTabBtn) settingsTabBtn.style.display = '';
+  }
+  window.SP_ROLE = role;
+}
+
+function logout() {
+  sessionStorage.removeItem('sp_auth_user');
+  sessionStorage.removeItem('sp_auth_role');
+  location.reload();
+}
+
+(function checkExistingSession() {
+  const role = sessionStorage.getItem('sp_auth_role');
+  const user = sessionStorage.getItem('sp_auth_user');
+  if (role && user && AUTH_USERS[user] && AUTH_USERS[user].role === role) {
+    document.addEventListener('DOMContentLoaded', () => enterApp(role, user));
+  }
+})();
+// ── End login gate ──────────────────────────────────────────
 // ▼▼▼ ADMIN: Paste your Google Apps Script Web App URL here ▼▼▼
 const TEAM_SHEETS_URL = 'https://script.google.com/macros/s/AKfycbwtJ4WO-J9fOV8gnzARxDJ0d438YKoMJ0IPLfquA3AZYIxHEAnRY4bMaf9PZoKINxlc/exec';   // e.g. 'https://script.google.com/macros/s/ABC.../exec'
 // ▲▲▲ After pasting, re-share the HTML file with your team  ▲▲▲
@@ -704,6 +808,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 // ── Tabs ────────────────────────────────────────────────────
 const TABS=['form','quotation','preview','history','settings'];
 function switchTab(name){
+  if (name === 'settings' && window.SP_ROLE !== 'admin') return;
   TABS.forEach((t,i)=>{
     document.getElementById(t+'-tab').style.display='none';
     document.querySelectorAll('.tab')[i].classList.remove('active');
